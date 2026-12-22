@@ -1,1 +1,54 @@
-<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>访问测试</title><body style="font-family:system-ui;text-align:center;padding:64px 16px;background:#faf5ff;color:#35204b"><h1>🎁 连接成功</h1><p>如果你看到这句话，说明这台手机可以直接打开游戏的托管网站。</p></body></html>
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow,noarchive">
+<title>一份小礼物</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;min-height:100dvh;display:grid;place-items:center;text-align:center;background:radial-gradient(ellipse at 50% 33%,#fff9ee 0,#ffe4d9 44%,#ffcedc);font:16px "PingFang SC","Microsoft YaHei",sans-serif;color:#963f56}
+main{width:min(89%,390px);padding:34px 22px 40px;border:2px solid #fff;border-radius:36px;background:#fffaf1cf;box-shadow:0px 6px #ffdfcd,0 22px 64px #a5546430}
+svg{width:42%;filter:drop-shadow(0 8px 8px #be68632e)}
+h1{font-size:24px;letter-spacing:.08em;margin:18px 0 10px}p{line-height:1.68;margin:0 auto;color:#a86461;font-size:14px;white-space:pre-line}
+button,input{width:94%;border:1px solid #f4cebe;min-height:47px;border-radius:25px;margin:15px auto 0;padding:0 16px;font:inherit;color:#8d4859;background:#fff}
+button{font-weight:bold;color:white;background:linear-gradient(#ff9dad,#ee6388);box-shadow:0 3px #da5976}
+progress{display:block;width:76%;margin:19px auto 0;accent-color:#ee6388;height:8px}
+[hidden]{display:none!important}
+</style></head><body>
+<main>
+<svg viewBox="0 0 160 120" aria-hidden="true"><g fill="#ffb643"><path d="M16 6l4 12 11 4-11 4-4 11-4-11-11-4 11-4zM140 38l3 8 9 3-9 3-3 9-3-9-9-3 9-3z"/></g>
+<g transform="rotate(-6 80 60)" stroke="#dc7180" stroke-width="2"><rect x="24" y="27" width="110" height="76" rx="10" fill="#ffadad"/><path d="M29 101l50-41 50 41" fill="#ffcebc"/><path d="M26 31l47 38Q79 74 85 69l47-38" fill="#ffe4d3"/><path d="M79 58C65 39 48 63 79 81 110 63 94 39 79 58" fill="#f65c82"/></g></svg>
+<h1 id="title">有一份礼物等你</h1><p id="msg" role="status">正在拆开信封…</p><progress id="bar" hidden></progress>
+<form id="unlock" hidden autocomplete="off"><input id="key" type="password" aria-label="打开礼物的密钥" placeholder="粘贴密钥或完整邀请链接" autocorrect="off" spellcheck="false" required><button>打开礼物</button></form>
+<button id="retry" hidden>重新加载</button></main>
+<script>
+const el=id=>document.getElementById(id)
+let busy=false,payload
+function note(text,form=false,retry=false){
+ el('bar').hidden=true;el('msg').textContent=text;el('unlock').hidden=!form;el('retry').hidden=!retry
+}
+async function enter(input){
+ if(busy)return
+ const k=input.trim().split('#').pop()
+ if(!/^[A-Za-z0-9_-]{43}$/.test(k))return note('请打开完整的邀请链接，\n也可以在下方粘贴密钥。',true)
+ if(!globalThis.crypto?.subtle)return note('请用 Safari 打开完整的 HTTPS 链接。')
+ busy=true;note('正在准备小礼物…');el('bar').hidden=false
+ try{
+  if(!payload){
+   const res=await fetch('./present.bin',{credentials:'omit',cache:'no-store'})
+   if(!res.ok)throw Error()
+   payload=new Uint8Array(await res.arrayBuffer())
+   if(payload.length<28){payload=null;throw Error()}
+  }
+ }catch{busy=false;return note('礼物没有加载完，请检查网络后重试。',false,true)}
+ try{
+  const raw=Uint8Array.from(atob(k.replaceAll('-','+').replaceAll('_','/')+'='),c=>c.charCodeAt(0))
+  const key=await crypto.subtle.importKey('raw',raw,'AES-GCM',false,['decrypt'])
+  const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:payload.subarray(0,12)},key,payload.subarray(12))
+  const html=new TextDecoder().decode(plain)
+  payload=null
+  document.open();document.write(html);document.close()
+ }catch{busy=false;note('暂时打不开，请检查邀请链接是否完整。',true)}
+}
+el('unlock').onsubmit=e=>{e.preventDefault();enter(el('key').value)}
+el('retry').onclick=()=>enter(el('key').value||location.hash)
+window.onhashchange=()=>enter(location.hash)
+enter(location.hash)
+</script></body></html>
