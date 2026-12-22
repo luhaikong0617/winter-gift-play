@@ -11,44 +11,114 @@ button,input{width:94%;border:1px solid #f4cebe;min-height:47px;border-radius:25
 button{font-weight:bold;color:white;background:linear-gradient(#ff9dad,#ee6388);box-shadow:0 3px #da5976}
 progress{display:block;width:76%;margin:19px auto 0;accent-color:#ee6388;height:8px}
 [hidden]{display:none!important}
-</style></head><body>
+#line{font-size:14px;color:#904653;background:#fff2ed;box-shadow:none;max-width:180px;min-height:44px}#bar{height:12px}#msg{font-variant-numeric:tabular-nums}</style></head><body>
 <main>
 <svg viewBox="0 0 160 120" aria-hidden="true"><g fill="#ffb643"><path d="M16 6l4 12 11 4-11 4-4 11-4-11-11-4 11-4zM140 38l3 8 9 3-9 3-3 9-3-9-9-3 9-3z"/></g>
 <g transform="rotate(-6 80 60)" stroke="#dc7180" stroke-width="2"><rect x="24" y="27" width="110" height="76" rx="10" fill="#ffadad"/><path d="M29 101l50-41 50 41" fill="#ffcebc"/><path d="M26 31l47 38Q79 74 85 69l47-38" fill="#ffe4d3"/><path d="M79 58C65 39 48 63 79 81 110 63 94 39 79 58" fill="#f65c82"/></g></svg>
 <h1 id="title">有一份礼物等你</h1><p id="msg" role="status">正在拆开信封…</p><progress id="bar" hidden></progress>
 <form id="unlock" hidden autocomplete="off"><input id="key" type="password" aria-label="打开礼物的密钥" placeholder="粘贴密钥或完整邀请链接" autocorrect="off" spellcheck="false" required><button>打开礼物</button></form>
-<button id="retry" hidden>重新加载</button></main>
+<button id="line" hidden>切换备用线路</button><button id="retry" hidden>重新加载</button></main>
 <script>
 const el=id=>document.getElementById(id)
-let busy=false,payload
-function note(text,form=false,retry=false){
- el('bar').hidden=true;el('msg').textContent=text;el('unlock').hidden=!form;el('retry').hidden=!retry
+const sources=['./present.bin','https://raw.githubusercontent.com/luhaikong0617/winter-gift-play/3fbc1b80f95e01448092fabf2c829eaecbccd76f/present.bin']
+const expected=11084953
+let run=0,active=null,secret='',payload=null
+function message(txt,mode=''){
+ el('msg').textContent=txt
+ el('unlock').hidden=mode!=='invite'
+ el('retry').hidden=mode!=='retry'
+ el('bar').hidden=mode!=='loading'
+ el('line').hidden=true
 }
-async function enter(input){
- if(busy)return
- const k=input.trim().split('#').pop()
- if(!/^[A-Za-z0-9_-]{43}$/.test(k))return note('请打开完整的邀请链接，\n也可以在下方粘贴密钥。',true)
- if(!globalThis.crypto?.subtle)return note('请用 Safari 打开完整的 HTTPS 链接。')
- busy=true;note('正在准备小礼物…');el('bar').hidden=false
+async function loadFile(which,id){
+ const ctl=new AbortController()
+ active=ctl
+ let timeout,slow,read=0,percent=-1
+ const touch=()=>{clearTimeout(timeout);timeout=setTimeout(()=>ctl.abort(),15000)}
+ const label=which?'正在从备用线路下载':'正在下载小礼物'
+ message(label+'…','loading')
+ el('bar').removeAttribute('value')
+ el('line').textContent=which?'换回默认线路':'切换备用线路'
+ el('line').onclick=()=>enter(secret,1-which)
+ slow=setTimeout(()=>{if(run===id)el('line').hidden=false},6000)
+ touch()
+ function tick(){
+  touch()
+  const p=Math.min(99,Math.floor(read*100/expected))
+  if(p===percent)return
+  percent=p
+  el('bar').value=p/100
+  el('msg').textContent=label+'  '+p+'%\n'+(read/1e6).toFixed(1)+' / '+(expected/1e6).toFixed(1)+' MB'
+ }
  try{
-  if(!payload){
-   const res=await fetch('./present.bin',{credentials:'omit',cache:'no-store'})
-   if(!res.ok)throw Error()
-   payload=new Uint8Array(await res.arrayBuffer())
-   if(payload.length<28){payload=null;throw Error()}
+  const res=await fetch(sources[which],{credentials:'omit',referrerPolicy:'no-referrer',signal:ctl.signal})
+  if(!res.ok||res.status===206)throw Error()
+  const parts=[]
+  if(res.body&&res.body.getReader){
+   const reader=res.body.getReader()
+   for(;;){
+    const {done,value}=await reader.read()
+    if(done)break
+    if(id!==run)throw Error()
+    read+=value.length
+    if(read>expected)throw Error()
+    parts.push(value);tick()
+   }
+  }else{
+   const bytes=new Uint8Array(await res.arrayBuffer())
+   parts.push(bytes);read=bytes.length
   }
- }catch{busy=false;return note('礼物没有加载完，请检查网络后重试。',false,true)}
+  if(read!==expected)throw Error()
+  const buf=new Uint8Array(read)
+  let pos=0
+  for(const chunk of parts){buf.set(chunk,pos);pos+=chunk.length}
+  return buf
+ }finally{
+  clearTimeout(timeout);clearTimeout(slow)
+  if(active===ctl)active=null
+ }
+}
+async function enter(input,first=0){
+ const id=++run
+ if(active)active.abort()
+ const k=input.trim().split('#').pop()
+ if(!/^[A-Za-z0-9_-]{43}$/.test(k))return message('请打开完整的邀请链接，\n也可以在下方粘贴密钥。','invite')
+ if(!globalThis.crypto?.subtle)return message('请用 Safari 打开完整的 HTTPS 链接。')
+ secret=k
+ if(!payload){
+  for(let i=0;i<2;i++){
+   try{
+    const bytes=await loadFile((first+i)%2,id)
+    if(run!==id)return
+    payload=bytes;break
+   }catch{
+    if(run!==id)return
+    if(i===1)return message('两条线路都没能下载完整。\n请切换网络，或用 Safari 打开原链接。','retry')
+   }
+  }
+ }
+ message('下载完成，正在拆开礼物…')
+ let html
  try{
   const raw=Uint8Array.from(atob(k.replaceAll('-','+').replaceAll('_','/')+'='),c=>c.charCodeAt(0))
   const key=await crypto.subtle.importKey('raw',raw,'AES-GCM',false,['decrypt'])
-  const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:payload.subarray(0,12)},key,payload.subarray(12))
-  const html=new TextDecoder().decode(plain)
-  payload=null
-  document.open();document.write(html);document.close()
- }catch{busy=false;note('暂时打不开，请检查邀请链接是否完整。',true)}
+  const bytes=payload
+  const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.subarray(0,12)},key,bytes.subarray(12))
+  html=new TextDecoder().decode(plain)
+ }catch{
+  if(id===run)message('未能解开礼物，请粘贴完整的邀请链接。','invite')
+  return
+ }
+ if(id!==run)return
+ const probe=document.createElement('canvas').getContext('webgl2')
+ if(!probe)return message('游戏需要 WebGL 2。请在 Safari 中打开完整链接，或关闭其他页面后重试。','retry')
+ probe.getExtension('WEBGL_lose_context')?.loseContext()
+ secret='';payload=null
+ message('正在进入花园…')
+ document.open();document.write(html);document.close()
 }
 el('unlock').onsubmit=e=>{e.preventDefault();enter(el('key').value)}
-el('retry').onclick=()=>enter(el('key').value||location.hash)
+el('retry').onclick=()=>enter(secret||location.hash)
 window.onhashchange=()=>enter(location.hash)
 enter(location.hash)
 </script></body></html>
